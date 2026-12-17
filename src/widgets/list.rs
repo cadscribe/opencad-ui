@@ -54,6 +54,7 @@ pub struct ListRow<'a> {
     leading: Leading<'a>,
     meta: &'a str,
     tag: Option<(&'a str, Tone)>,
+    icon_color: Option<Color32>,
     selected: bool,
     selection: Selection,
 }
@@ -66,6 +67,7 @@ impl<'a> ListRow<'a> {
             leading: Leading::None,
             meta: "",
             tag: None,
+            icon_color: None,
             selected: false,
             selection: Selection::Strong,
         }
@@ -84,6 +86,13 @@ impl<'a> ListRow<'a> {
 
     pub fn icon(self, icon: Icon) -> Self {
         self.leading(Leading::Icon(icon))
+    }
+
+    /// The icon in another colour than the usual grey (folders in blue).
+    /// A strongly selected row still shows it in its own text colour.
+    pub fn icon_color(mut self, color: Color32) -> Self {
+        self.icon_color = Some(color);
+        self
     }
 
     /// A thumbnail `size` points square, painted by `paint`.
@@ -153,6 +162,8 @@ impl<'a> ListRow<'a> {
             Leading::Icon(i) => {
                 let ic = if strong {
                     fg
+                } else if let Some(col) = self.icon_color {
+                    col
                 } else if self.selected {
                     c.accent
                 } else {
