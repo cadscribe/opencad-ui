@@ -77,6 +77,37 @@ impl Lang {
             Lang::De => ',',
         }
     }
+
+    /// The mark between groups of thousands.
+    pub fn thousands(self) -> char {
+        match self {
+            Lang::En => ',',
+            Lang::De => '.',
+        }
+    }
+
+    /// `n` with its thousands grouped: 20,297 in English, 20.297 in German.
+    pub fn grouped(self, n: u64) -> String {
+        let digits = n.to_string();
+        let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push(self.thousands());
+            }
+            out.push(digit);
+        }
+        out
+    }
+
+    /// `share` (0..=1) as a whole percentage: 23% in English, 23 % in
+    /// German (with a narrow space that does not break).
+    pub fn percent(self, share: f32) -> String {
+        let n = (share.clamp(0.0, 1.0) * 100.0).floor() as u32;
+        match self {
+            Lang::En => format!("{n}%"),
+            Lang::De => format!("{n}\u{202F}%"),
+        }
+    }
 }
 
 /// The language last set with [`set_lang`]: the start value of threads
@@ -280,5 +311,17 @@ mod tests {
         for l in Lang::ALL {
             assert_eq!(Lang::from_key(l.key()), Some(l));
         }
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(Lang::En.grouped(20_297), "20,297");
+        assert_eq!(Lang::De.grouped(20_297), "20.297");
+        assert_eq!(Lang::De.grouped(1_234_567), "1.234.567");
+        assert_eq!(Lang::En.grouped(999), "999");
+        assert_eq!(Lang::En.grouped(0), "0");
+        assert_eq!(Lang::En.percent(0.236), "23%");
+        assert_eq!(Lang::De.percent(1.0), "100\u{202F}%");
+        assert_eq!(Lang::En.percent(-1.0), "0%");
     }
 }

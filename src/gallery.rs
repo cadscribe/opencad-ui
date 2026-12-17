@@ -229,6 +229,9 @@ crate::messages! {
         EmptyText: "Create a drawing file to start modelling.", "Lege ein Teilbild an, um zu modellieren.";
         EmptyAction: "New drawing file", "Neues Teilbild";
         Progress: "Progress and spinners", "Fortschritt und Ladeanzeigen";
+        Indexing: "Reading documents", "Dokumente werden gelesen";
+        IndexingCount: "{0} of {1} documents", "{0} von {1} Dokumenten";
+        IndexingWalk: "Looking through the folders…", "Ordner werden durchgesehen…";
         Cards: "Cards and sections", "Karten und Abschnitte";
         Type_: "Type", "Typ";
         Layers: "Layers", "Schichten";
@@ -1925,6 +1928,25 @@ fn feedback_page(ui: &mut Ui, v: &mut Values) {
         });
         feedback::progress(ui, Some(0.8), 160.0, Tone::Success);
         feedback::progress(ui, None, 160.0, Tone::Info);
+        ui.add_space(space::SM);
+        ui.allocate_ui(vec2(320.0, 0.0), |ui| {
+            let total = 20_297_u64;
+            let done = (v.progress * total as f32) as u64;
+            let lang = crate::i18n::lang();
+            feedback::progress_status(
+                ui,
+                Some(tr(Msg::Indexing)),
+                Some(v.progress),
+                &crate::i18n::fill(
+                    tr(Msg::IndexingCount),
+                    &[&lang.grouped(done), &lang.grouped(total)],
+                ),
+            );
+            ui.add_space(space::SM);
+            feedback::progress_status(ui, None, None, tr(Msg::IndexingWalk));
+            ui.add_space(space::SM);
+            feedback::gradient_progress(ui, Some(v.progress), vec2(320.0, 14.0));
+        });
         ui.horizontal(|ui| {
             feedback::spinner(ui, 16.0);
             feedback::spinner(ui, 24.0);

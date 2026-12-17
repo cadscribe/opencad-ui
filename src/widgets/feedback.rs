@@ -246,6 +246,192 @@ pub fn progress(ui: &mut Ui, value: Option<f32>, width: f32, tone: Tone) -> Resp
     resp
 }
 
+/// Colours along a [`gradient_progress`] bar, from its left end to its
+/// right, evenly spaced: blue, purple, pink, orange (the system colours of
+/// the theme). The gradient always spans the whole bar.
+fn gradient_stops(dark: bool) -> [egui::Color32; 4] {
+    use egui::Color32;
+    if dark {
+        [
+            Color32::from_rgb(0x0A, 0x84, 0xFF),
+            Color32::from_rgb(0xBF, 0x5A, 0xF2),
+            Color32::from_rgb(0xFF, 0x37, 0x5F),
+            Color32::from_rgb(0xFF, 0x9F, 0x0A),
+        ]
+    } else {
+        [
+            Color32::from_rgb(0x00, 0x7A, 0xFF),
+            Color32::from_rgb(0xAF, 0x52, 0xDE),
+            Color32::from_rgb(0xFF, 0x2D, 0x55),
+            Color32::from_rgb(0xFF, 0x95, 0x00),
+        ]
+    }
+}
+/// Share of the bar an indeterminate segment covers.
+const GRADIENT_SEGMENT: f32 = 0.33;
+/// How fast the indeterminate segment sweeps (radians per second).
+const GRADIENT_SWEEP: f64 = 2.2;
+/// Width of the sheen that travels along the fill, and seconds per pass.
+const SHEEN_WIDTH: f32 = 90.0;
+const SHEEN_PASS: f64 = 1.6;
+/// Brightness the sheen adds at its middle.
+const SHEEN_PEAK: f32 = 0.45;
+/// Height of the bar under [`progress_status`].
+const STATUS_BAR_HEIGHT: f32 = 8.0;
+
+/// A progress bar for a long run the window waits on (indexing, scanning
+/// a disk), `size` large (at most as wide as the space there is): a
+/// capsule filled with a gradient that spans the whole bar, so the fill
+/// uncovers it as it grows, with a sheen travelling along the fill while
+/// it works. `Some(0..1)` is determinate; `None` sweeps a third of the bar
+/// to and fro while the total is unknown.
+pub fn gradient_progress(ui: &mut Ui, value: Option<f32>, size: Vec2) -> Response {
+    let c = colors(ui);
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(size.x.min(ui.available_width()), size.y),
+        Sense::hover(),
+    );
+    resp.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::labeled(Role::ProgressIndicator, true, crate::i18n::tr(Msg::Loading));
+        info.value = value.map(|v| f64::from(v.clamp(0.0, 1.0) * 100.0));
+        info
+    });
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    // Both kinds move all the time: the sheen, or the sweeping segment.
+    ui.ctx().request_repaint();
+    let time = ui.input(|i| i.time);
+    let stops = gradient_stops(ui.visuals().dark_mode);
+    let p = ui.painter();
+    p.rect_filled(rect, radius::PILL, c.track_strong);
+    let fill = match value {
+        Some(v) => {
+            let v = ui
+                .ctx()
+                .animate_value_with_time(resp.id, v.clamp(0.0, 1.0), 0.3);
+            // Never narrower than it is high, so a start still shows.
+            let least = rect.height() / rect.width().max(1.0);
+            let sheen = ((time % SHEEN_PASS) / SHEEN_PASS) as f32;
+            let sheen = -SHEEN_WIDTH + (rect.width() + SHEEN_WIDTH) * sheen;
+            (v > 0.0).then(|| gradient_pill(rect, 0.0, v.max(least), &stops, Some(sheen)))
+        }
+        None => {
+            let phase = (((time * GRADIENT_SWEEP).sin() + 1.0) / 2.0) as f32;
+            let start = (1.0 - GRADIENT_SEGMENT) * phase;
+            Some(gradient_pill(
+                rect,
+                start,
+                start + GRADIENT_SEGMENT,
+                &stops,
+                None,
+            ))
+        }
+    };
+    if let Some(fill) = fill {
+        p.add(fill);
+    }
+    p.rect_stroke(
+        rect,
+        radius::PILL,
+        Stroke::new(1.0, egui::Color32::from_white_alpha(20)),
+        egui::StrokeKind::Inside,
+    );
+    resp
+}
+
+/// A [`gradient_progress`] bar as wide as the space there is, with what
+/// it counts under it: the share in bold, then `detail` ("23 % · 7.295 of
+/// 20.297 documents"), digits all as wide as each other so the line does
+/// not jitter as they change; `title`, if any, above it. Without a
+/// `value` the bar sweeps and only `detail` is shown under it.
+pub fn progress_status(ui: &mut Ui, title: Option<&str>, value: Option<f32>, detail: &str) {
+    let c = colors(ui);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        if let Some(title) = title {
+            text::label(ui, title, Type::CaptionStrong, c.text_secondary);
+        }
+        gradient_progress(ui, value, vec2(ui.available_width(), STATUS_BAR_HEIGHT));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if let Some(v) = value {
+                let share = crate::i18n::lang().percent(v);
+                text::tabular(ui, &share, Type::CaptionStrong, c.text, None);
+                if !detail.is_empty() {
+                    text::label(ui, " · ", Type::Caption, c.text_tertiary);
+                }
+            }
+            if !detail.is_empty() {
+                text::tabular(ui, detail, Type::Caption, c.text_secondary, None);
+            }
+        });
+    });
+}
+
+/// The fill between `from` and `to` (shares of `rect`'s width) as a
+/// capsule, coloured by the gradient that spans all of `rect`, brightened
+/// by a sheen centred `sheen` points right of `rect`'s left edge, if any:
+/// thin vertical strips, each edge coloured by where it sits along the bar.
+fn gradient_pill(
+    rect: Rect,
+    from: f32,
+    to: f32,
+    stops: &[egui::Color32; 4],
+    sheen: Option<f32>,
+) -> egui::Mesh {
+    let left = rect.left() + rect.width() * from;
+    let right = rect.left() + rect.width() * to;
+    let r = (rect.height() / 2.0).min((right - left) / 2.0);
+    let middle = rect.center().y;
+    // Fine steps over the round ends, 2 pt ones over the straight part.
+    const ENDS: usize = 10;
+    let straight = right - left - 2.0 * r;
+    let between = (straight / 2.0).ceil().max(1.0) as usize;
+    let xs = (0..=ENDS)
+        .map(|i| left + r * i as f32 / ENDS as f32)
+        .chain((1..between).map(|i| left + r + straight * i as f32 / between as f32))
+        .chain((0..=ENDS).map(|i| right - r + r * i as f32 / ENDS as f32));
+
+    let mut mesh = egui::Mesh::default();
+    for x in xs {
+        let dx = (left + r - x).max(x - (right - r)).max(0.0);
+        let reach = (r * r - dx * dx).max(0.0).sqrt();
+        let mut colour = gradient_at(stops, (x - rect.left()) / rect.width().max(1.0));
+        if let Some(centre) = sheen {
+            let off = ((x - rect.left() - centre) / (SHEEN_WIDTH / 2.0)).abs();
+            let lift = (1.0 - off).max(0.0) * SHEEN_PEAK;
+            colour = lighter(colour, lift);
+        }
+        let at = mesh.vertices.len() as u32;
+        mesh.colored_vertex(pos2(x, middle - reach), colour);
+        mesh.colored_vertex(pos2(x, middle + reach), colour);
+        if at >= 2 {
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at, at + 1);
+        }
+    }
+    mesh
+}
+
+/// `colour` with white added at `amount` (0..1), as light adds up.
+fn lighter(colour: egui::Color32, amount: f32) -> egui::Color32 {
+    let add = (amount * 255.0) as u8;
+    egui::Color32::from_rgb(
+        colour.r().saturating_add(add),
+        colour.g().saturating_add(add),
+        colour.b().saturating_add(add),
+    )
+}
+
+/// The gradient's colour at `share` (0 left, 1 right) of the bar.
+fn gradient_at(stops: &[egui::Color32; 4], share: f32) -> egui::Color32 {
+    let at = share.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (at.floor() as usize).min(stops.len() - 2);
+    stops[i].lerp_to_gamma(stops[i + 1], at - i as f32)
+}
+
 /// A spinner (an arc turning once per [`motion::SPIN`]).
 pub fn spinner(ui: &mut Ui, size: f32) -> Response {
     let c = colors(ui);
@@ -271,4 +457,46 @@ pub fn spinner(ui: &mut Ui, size: f32) -> Response {
         .collect();
     p.add(Shape::line(pts, Stroke::new(width, c.accent_fill)));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gradient_runs_from_blue_to_pink() {
+        let stops = gradient_stops(true);
+        assert_eq!(gradient_at(&stops, 0.0), stops[0]);
+        assert_eq!(gradient_at(&stops, 1.0 / 3.0), stops[1]);
+        assert_eq!(gradient_at(&stops, 1.0), stops[3]);
+    }
+
+    #[test]
+    fn the_fill_stays_inside_the_bar() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(200.0, 14.0));
+        let stops = gradient_stops(false);
+        for (from, to) in [(0.0, 0.04), (0.0, 0.5), (0.2, 0.5), (0.0, 1.0)] {
+            let mesh = gradient_pill(rect, from, to, &stops, Some(60.0));
+            assert!(!mesh.vertices.is_empty());
+            for v in &mesh.vertices {
+                assert!(rect.expand(0.01).contains(v.pos), "{:?} outside", v.pos);
+            }
+        }
+    }
+
+    #[test]
+    fn the_sheen_brightens_only_where_it_passes() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 14.0));
+        let stops = gradient_stops(true);
+        let plain = gradient_pill(rect, 0.0, 1.0, &stops, None);
+        let shone = gradient_pill(rect, 0.0, 1.0, &stops, Some(200.0));
+        let brightness = |c: egui::Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+        for (a, b) in plain.vertices.iter().zip(&shone.vertices) {
+            if (a.pos.x - 200.0).abs() < 30.0 {
+                assert!(brightness(b.color) > brightness(a.color));
+            } else if (a.pos.x - 200.0).abs() > SHEEN_WIDTH / 2.0 {
+                assert_eq!(a.color, b.color);
+            }
+        }
+    }
 }
