@@ -188,6 +188,7 @@ pub struct TreeRow<'a> {
     label: &'a str,
     note: &'a str,
     trailing: &'a str,
+    trailing_color: Option<Color32>,
     icon: Option<Icon>,
     icon_color: Option<Color32>,
     swatch: Option<Color32>,
@@ -206,6 +207,7 @@ impl<'a> TreeRow<'a> {
             label,
             note: "",
             trailing: "",
+            trailing_color: None,
             icon: None,
             icon_color: None,
             swatch: None,
@@ -245,6 +247,13 @@ impl<'a> TreeRow<'a> {
     /// storey's level); dropped first when the row is narrow.
     pub fn trailing(mut self, trailing: &'a str) -> Self {
         self.trailing = trailing;
+        self
+    }
+
+    /// The trailing value in another colour than the secondary text's (a
+    /// count that is waiting for someone).
+    pub fn trailing_color(mut self, color: Color32) -> Self {
+        self.trailing_color = Some(color);
         self
     }
 
@@ -449,7 +458,7 @@ impl<'a> TreeRow<'a> {
                 ),
                 self.trailing,
                 Type::Body,
-                c.text_secondary,
+                self.trailing_color.unwrap_or(c.text_secondary),
                 Align::Max,
             );
         }
